@@ -5,6 +5,8 @@ node_modules/
 client/src-tauri/target/
 client/node_modules/
 backend/static/
+# 上传文件（客户回单图等敏感业务数据），绝不入库
+backend/uploads/
 # 签名私钥，绝不入库
 backend/keys/
 # 企微机器人等本地凭据，绝不入库

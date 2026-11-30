@@ -2867,6 +2867,94 @@ def main():
         except Exception as _e:
             check("S49", "异常隔离", "第 49 段未捕获异常（后续段继续）", False,
                      f"{type(_e).__name__}: {_e}")
+
+        # ---------------- 50. 回单图片查看（T8，2026-11-30） ----------------
+        try:
+            print("【50. 回单图片查看】")
+            import base64 as _b64
+            import urllib.request as _u2
+
+            # 1x1 PNG（最小可渲染图）：上传魔数校验与接口魔数回判共用
+            png_b64 = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
+                       "AAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+            png_raw = _b64.b64decode(png_b64)
+
+            def _fetch_proof(path, tok):
+                r = _u2.Request(BASE + path)
+                r.add_header("Authorization", f"Bearer {tok}")
+                try:
+                    with _u2.urlopen(r, timeout=30) as resp:
+                        return resp.status, resp.read(), dict(resp.headers)
+                except _u2.HTTPError as e:
+                    return e.code, (e.read() or b""), dict(e.headers)
+                except Exception as e:
+                    return "ERR", str(e).encode(), {}
+
+            # 基础设施：自建店+激活（唯一指纹）+ 下单 + 提交 PNG 回单
+            st, p = req("POST", "/api/hotels",
+                        {"name": f"回单测试店{ts}", "code": f"HT-RP{ts[-4:]}", "plan": "基础版"}, token=token)
+            h_rp = (p or {}).get("id", "")
+            st, lic = req("POST", "/api/licenses",
+                          {"hotelId": h_rp, "plan": "基础版", "type": "新签", "months": 6}, token=token)
+            fp_rp = f"rp{ts}"
+            st, ay = req("POST", "/api/client/activate",
+                         {"licenseCode": (lic or {}).get("code", ""), "deviceName": f"回单机{ts}"},
+                         headers={"X-Device-Fingerprint": fp_rp})
+            tok_rp = (ay or {}).get("token", "")
+            st, od = req("POST", "/api/client/renew/order", {"months": 12, "plan": "基础版"},
+                         token=tok_rp, headers={"X-Device-Fingerprint": fp_rp})
+            o_rp = (od or {}).get("order_no", "")
+            st, _ = req("POST", f"/api/client/renew/order/{o_rp}/proof",
+                        {"proof_no": f"RP{ts}", "note": "T8 回单", "image_base64": png_b64},
+                        token=tok_rp, headers={"X-Device-Fingerprint": fp_rp})
+            st_l, orders = req("GET", "/api/renew-orders", token=token)
+            real_pf = next((x.get("proofFile") or "" for x in (orders or [])
+                            if x.get("orderNo") == o_rp), "")
+
+            # T50.1 admin 看图：200 + 魔数判定 image/png + 字节与提交一致
+            st_p, body, hdr = _fetch_proof(f"/api/renew-orders/{o_rp}/proof", token)
+            ct = hdr.get("Content-Type") or hdr.get("content-type") or ""
+            check("T50.1", "回单查看", "admin 查看回单图（200+魔数 Content-Type+字节一致）",
+                  st_p == 200 and body == png_raw and ct.startswith("image/png")
+                  and body[:8] == b"\x89PNG\r\n\x1a\n",
+                  f"HTTP {st_p} ct={ct} len={len(body)}")
+
+            # T50.2 伪造路径：proof_file 被篡改指向目录外 → 404（realpath 归属校验）
+            sql_exec(f"UPDATE renew_orders SET proof_file='/etc/passwd' WHERE order_no='{o_rp}'")
+            st_f2, _, _ = _fetch_proof(f"/api/renew-orders/{o_rp}/proof", token)
+            check("T50.2", "回单查看", "伪造路径（proof_file 指向目录外）被拒 404",
+                  st_f2 == 404, f"HTTP {st_f2}")
+
+            # T50.3 越权订单：指向同目录他单文件（文件名≠{order_no}.bin）→ 404；还原后可看
+            fake_other = real_pf.replace(f"{o_rp}.bin", "RO-OTHER-TEST.bin") if real_pf else "/x/y.bin"
+            sql_exec(f"UPDATE renew_orders SET proof_file='{fake_other}' WHERE order_no='{o_rp}'")
+            st_f3, _, _ = _fetch_proof(f"/api/renew-orders/{o_rp}/proof", token)
+            sql_exec(f"UPDATE renew_orders SET proof_file='{real_pf}' WHERE order_no='{o_rp}'")
+            st_ok2, body2, _ = _fetch_proof(f"/api/renew-orders/{o_rp}/proof", token)
+            check("T50.3", "回单查看", "越权文件（他单文件名）被拒 404 且还原后可看",
+                  st_f3 == 404 and st_ok2 == 200 and body2 == png_raw,
+                  f"tamper={st_f3} restored={st_ok2}")
+
+            # T50.4 缺图/无单/非 admin：404 / 404 / 403
+            sql_exec(f"UPDATE renew_orders SET proof_file='' WHERE order_no='{o_rp}'")
+            st_e, _, _ = _fetch_proof(f"/api/renew-orders/{o_rp}/proof", token)
+            sql_exec(f"UPDATE renew_orders SET proof_file='{real_pf}' WHERE order_no='{o_rp}'")
+            st_n, _, _ = _fetch_proof("/api/renew-orders/RO-NOT-EXIST/proof", token)
+            st_v, _, _ = _fetch_proof(f"/api/renew-orders/{o_rp}/proof", vtok)
+            check("T50.4", "回单查看", "缺图 404 / 无单 404 / 非 admin 403",
+                  st_e == 404 and st_n == 404 and st_v == 403,
+                  f"empty={st_e} none={st_n} viewer={st_v}")
+
+            # 清扫：删测试订单行 + 尽力删测试图片
+            sql_exec(f"DELETE FROM renew_orders WHERE order_no='{o_rp}'")
+            try:
+                if real_pf and os.path.isfile(real_pf):
+                    os.remove(real_pf)
+            except Exception:
+                pass
+        except Exception as _e:
+            check("S50", "异常隔离", "第 50 段未捕获异常（后续段继续）", False,
+                     f"{type(_e).__name__}: {_e}")
     except Exception as _e:
         import traceback
         traceback.print_exc()

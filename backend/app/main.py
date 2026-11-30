@@ -1584,6 +1584,51 @@ def list_renew_orders(
     ]
 
 
+@app.get("/api/renew-orders/{order_no}/proof")
+def get_renew_proof(
+    order_no: str,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("admin")),
+):
+    """T8 回单图片查看（admin-only）：
+    ① realpath 归属校验——文件必须在 uploads/renew_proof 内（H1 同类路径遍历防线）；
+    ② 文件名与订单号绑定（{order_no}.bin）——防伪造 proof_file 指向他单/他目录文件；
+    ③ Content-Type 按魔数判定（与上传侧同口径），未知格式不服务。
+    任何越界/伪造/缺失一律 404，不暴露文件系统细节。"""
+    from pathlib import Path
+
+    o = db.query(RenewOrder).filter(RenewOrder.order_no == order_no).first()
+    if o is None or not o.proof_file:
+        raise HTTPException(status_code=404, detail="回单不存在")
+    base = (Path(__file__).resolve().parent.parent / "uploads" / "renew_proof").resolve()
+    try:
+        fpath = Path(o.proof_file).resolve()
+    except Exception:
+        raise HTTPException(status_code=404, detail="回单不存在")
+    if fpath.parent != base or fpath.name != f"{o.order_no}.bin":
+        raise HTTPException(status_code=404, detail="回单不存在")
+    if not fpath.is_file():
+        raise HTTPException(status_code=404, detail="回单不存在")
+    raw = fpath.read_bytes()
+    if raw[:3] == b"\xff\xd8\xff":
+        mime = "image/jpeg"
+    elif raw[:8] == b"\x89PNG\r\n\x1a\n":
+        mime = "image/png"
+    elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        mime = "image/webp"
+    elif raw[:6] in (b"GIF87a", b"GIF89a"):
+        mime = "image/gif"
+    elif raw[:4] == b"BM":
+        mime = "image/bmp"
+    else:
+        raise HTTPException(status_code=404, detail="回单不存在")
+    return Response(
+        content=raw,
+        media_type=mime,
+        headers={"X-Content-Type-Options": "nosniff", "Content-Disposition": "inline"},
+    )
+
+
 @app.post("/api/renew-orders/{order_id}/confirm")
 def confirm_renew_order(
     order_id: int,

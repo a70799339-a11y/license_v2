@@ -3044,6 +3044,47 @@ def main():
         except Exception as _e:
             check("S51", "异常隔离", "第 51 段未捕获异常（后续段继续）", False,
                      f"{type(_e).__name__}: {_e}")
+        try:
+            print("【52. 安全响应头】")
+            import urllib.request as _urq52
+
+            def _hdrs52(path):
+                r52 = _urq52.Request(BASE + path, headers={"User-Agent": "run_tests"})
+                if token:
+                    r52.add_header("Authorization", f"Bearer {token}")
+                try:
+                    with _urq52.urlopen(r52, timeout=15) as resp52:
+                        return resp52.status, {k.lower(): v for k, v in resp52.headers.items()}
+                except _urq52.HTTPError as e52:
+                    return e52.code, {k.lower(): v for k, v in e52.headers.items()}
+
+            st52, h52 = _hdrs52("/api/client/version")
+            # T52.1 X-Frame-Options DENY + nosniff（T10：点击劫持/MIME 嗅探防线）
+            check("T52.1", "安全响应头", "X-Frame-Options DENY + X-Content-Type-Options nosniff 到位",
+                  st52 == 200 and h52.get("x-frame-options", "").upper() == "DENY"
+                  and h52.get("x-content-type-options", "").lower() == "nosniff",
+                  f"status={st52} xfo={h52.get('x-frame-options')} "
+                  f"nosniff={h52.get('x-content-type-options')}")
+
+            # T52.2 管理端基础 CSP（script-src 'self' + frame-ancestors 双保险）
+            csp52 = h52.get("content-security-policy", "")
+            check("T52.2", "安全响应头", "基础 CSP 到位（script-src 'self' + frame-ancestors 'none'）",
+                  "script-src 'self'" in csp52 and "frame-ancestors 'none'" in csp52
+                  and "object-src 'none'" in csp52,
+                  csp52[:160])
+
+            # T52.3 HSTS 契约：纯 http 不发 HSTS（RFC 6797 §7.2 忽略非 https 下发）；
+            # HSTS 只在 443 TLS 选配段配置（deploy/nginx-tls.conf）
+            _root52 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            _tls_conf = os.path.join(_root52, "deploy", "nginx-tls.conf")
+            _tls_ok = os.path.isfile(_tls_conf) and "Strict-Transport-Security" in open(
+                _tls_conf, encoding="utf-8").read()
+            check("T52.3", "安全响应头", "HSTS 契约：http 响应不带 HSTS，HSTS 只在 TLS 选配段",
+                  h52.get("strict-transport-security") is None and _tls_ok,
+                  f"http_hsts={h52.get('strict-transport-security')} tls_conf={_tls_ok}")
+        except Exception as _e:
+            check("S52", "异常隔离", "第 52 段未捕获异常（后续段继续）", False,
+                     f"{type(_e).__name__}: {_e}")
     except Exception as _e:
         import traceback
         traceback.print_exc()

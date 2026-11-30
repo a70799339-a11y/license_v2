@@ -93,6 +93,26 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# T10（I6）安全响应头：应用层统一注入——nginx 反代 / 直连 uvicorn / CI 临时实例三拓扑一致，
+# T52 断言双口径可固化。HSTS 刻意不在此下发：RFC 6797 §7.2 纯 http 下发会被 UA 忽略，
+# HSTS 只进 443 TLS 选配段（deploy/nginx-tls.conf，证书到位后启用）。
+# CSP 为管理端基础策略：脚本/字体/接口同源，样式允许内联（Element Plus 行内 style），
+# 图片允许 data:/blob:（回单预览），frame-ancestors 与 X-Frame-Options 双保险。
+_SEC_CSP = (
+    "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
+    "form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'"
+)
+
+
+@app.middleware("http")
+async def _security_headers(request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Content-Security-Policy", _SEC_CSP)
+    return resp
+
 
 def write_log(db: Session, user: User, action: str, target: str, detail: str) -> None:
     """审计写入口 —— 落库前统一脱敏（手机/身份证/邮箱/卡号/令牌/指纹/授权码）"""

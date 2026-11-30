@@ -80,7 +80,7 @@
 | L5 | 低 | hotel_name 弱关联 | ⏳ 随版本 | 需数据迁移 | — |
 | L6 | 低 | 日志/告警无分页 | ⏳ 排期 | 推广 /api/hotels/page 模式 | — |
 | I1/I2/I4 | 提示 | CI/契约用例/回单查看入口 | ⏳ 随迭代 | — | — |
-| I6 | 提示 | 缺安全响应头 | ⏸ 等 TLS | 与 443 证书一起改 nginx（80/443 一次做） | — |
+| I6 | 提示 | 缺安全响应头 | ✅ 已修（T10） | 应用层中间件三拓扑一致下发（XFO/nosniff/CSP）；HSTS 随 TLS 选配段（deploy/nginx-tls.conf），证书到位三步启用 | 2026-11-30 |
 
 - M2 备注：换服清凭证比报告建议更严一档（连 license_code 一起清）——防自动重激活把授权码流向新地址；打包 v1.2.6（三处版本号同源）独立节奏，含真机验收。
 - H1 备注：nginx 边缘当前已挡主流编码变体（400），但应用层必须自证——直连/内网横向/换部署形态即裸奔。
@@ -108,3 +108,4 @@
 | T8（P2-1） | I4 回单图片查看：GET /api/renew-orders/{order_no}/proof（admin-only）——realpath 归属校验（文件须在 uploads/renew_proof 内）+ 文件名绑定订单号（{order_no}.bin，防伪造 proof_file 指向他单/他目录）+ Content-Type 按魔数判定（JPEG/PNG/WebP/GIF/BMP，未知不服务）+ nosniff；任何越界/伪造/缺失一律 404 不暴露文件系统细节。附带：backend/uploads/ 加入 .gitignore（真实客户回单图防误提交，双向验证过） | ✅ 2026-11-30 | T50 四条：admin 看图（200+魔数+字节一致）/伪造路径 404/越权文件 404 且还原可看/缺图 404+无单 404+非 admin 403；双口径 247/247 |
 
 | T9（P2-2） | I2 跨语言验签契约：tests/gen_cross_vectors.py（TEST 密钥，与生产 canonical_payload 同源）固化 6 例契约向量（baseline/unicode 中文键+emoji/null_empty/float_common/float_exp 断点/int_big 断点）；license-core check_contract_vectors()（cross_verify --vectors 运维批跑 + cargo test 共用）；docs/10「payload 字段类型契约」章节（允许 字符串/64 位内整数/布尔/空值，**禁止浮点与超大整数**，附两端序列化不一致实证表） | ✅ 2026-11-30 | 两端全过：Python 签发侧 --check（确定性+自验）+ Rust 验签侧 cargo test cross_vectors（ok 必过/mismatch 必拒）；T51 三条固化（确定性/契约 lint/manifest 完整性）；双口径 250/250 |
+| T10（P2-3） | I6 安全响应头（TLS 改选配不再等证书）：X-Frame-Options DENY / X-Content-Type-Options nosniff / 管理端基础 CSP（script-src 'self'+frame-ancestors 'none'+object-src 'none'，样式内联+图片 data:/blob: 兼容 Element Plus 与回单预览）走**应用层中间件**（nginx/直连/CI 三拓扑一致）；HSTS 只进 443 TLS 选配段 deploy/nginx-tls.conf（RFC 6797 纯 http 下发会被 UA 忽略，故 80 段不加）——证书到位后按文件顶部三步启用 443+HSTS，未启用系统照走 http | ✅ 2026-11-30 | curl -I 双口径头到位（nginx :80 + 直连 :8000）；UI 45/45（CSP 生效下 U10.5 零 JS 报错，功能不受影响）；T52 三条固化（XFO+nosniff / CSP 指令 / HSTS 契约：http 不发+TLS 段在位） |

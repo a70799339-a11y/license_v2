@@ -1,0 +1,15 @@
+{
+  "algorithm": "ed25519",
+  "payload": {
+    "备注": "跨语言 🎉 emoji钥匙 🔑 中文混排",
+    "标签": [
+      "华东",
+      "🏢"
+    ],
+    "状态": "生效中",
+    "等级": 3,
+    "酒店名称": "契约测试店·乙"
+  },
+  "public_key": "f5a0915c03991f2c94fa8d223b77fa76c75541bd1272fe75f4112cd5733c9bf7",
+  "signature": "f36f2d94191e2090b0ebce51b6026e925f298c979f0da24ef1ba50aab9b94c3cf612f29e2060c9e89a4de641e912b1c6aab9f8103a699554f31cb5a16d244a04"
+}

@@ -1,0 +1,21 @@
+{
+  "algorithm": "ed25519",
+  "payload": {
+    "a_null": null,
+    "b_empty_str": "",
+    "c_empty_list": [],
+    "d_empty_dict": {},
+    "e_zero": 0,
+    "f_false": false,
+    "g_list": [
+      null,
+      "",
+      0
+    ],
+    "h_nested": {
+      "x": null
+    }
+  },
+  "public_key": "f5a0915c03991f2c94fa8d223b77fa76c75541bd1272fe75f4112cd5733c9bf7",
+  "signature": "1860441d621c714fbb8f8abf03d2e3b9a63c581a4f9c3f15195b863b66f57b57d1e2f4069afd7632cf28eec96a713e904508666a30972a1ac0bd69b122fbac0b"
+}

@@ -1,0 +1,35 @@
+{
+  "note": "跨语言验签契约向量（TEST 密钥，无生产效力）；expect=ok 必须验签通过，mismatch 必须验签失败",
+  "cases": [
+    {
+      "file": "baseline.json",
+      "expect": "ok",
+      "desc": "常规字段（字符串/整数/布尔/数组）"
+    },
+    {
+      "file": "unicode.json",
+      "expect": "ok",
+      "desc": "Unicode：中文键/中文值/emoji（含代理对）两端原样 UTF-8 一致"
+    },
+    {
+      "file": "null_empty.json",
+      "expect": "ok",
+      "desc": "空值边界：null/空串/空数组/空对象/零值/false 均一致"
+    },
+    {
+      "file": "float_common.json",
+      "expect": "ok",
+      "desc": "常见浮点两端最短往返一致（仍属契约禁用类型，仅作行为实证）"
+    },
+    {
+      "file": "float_exp.json",
+      "expect": "mismatch",
+      "desc": "浮点形态断点实证：1e-5 两端序列化不一致（Python 1e-05 / Rust 0.00001），1e-7 同理（1e-07 / 1e-7）——契约禁止浮点的依据"
+    },
+    {
+      "file": "int_big.json",
+      "expect": "mismatch",
+      "desc": "超大整数断点：>u64 在 Rust 侧解析降级 f64——整数须限 64 位内的实证"
+    }
+  ]
+}

@@ -2955,6 +2955,95 @@ def main():
         except Exception as _e:
             check("S50", "异常隔离", "第 50 段未捕获异常（后续段继续）", False,
                      f"{type(_e).__name__}: {_e}")
+
+        # ---------------- 51. 跨语言验签契约（T9，2026-11-30） ----------------
+        try:
+            print("【51. 跨语言验签契约】")
+            import json as _json9
+            import subprocess as _sp9
+            py9 = "/opt/license/.venv/bin/python3"
+            if not os.path.exists(py9):
+                py9 = "python3"
+            root9 = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            vecdir = os.path.join(root9, "client", "src-tauri", "license-core", "tests", "vectors")
+
+            # T51.1 向量确定性重生成 + Python 签发侧自验（gen --check；Rust 验签侧由
+            # cargo test cross_vectors 覆盖，见 build.bat alltest / ci/run_ci.sh）
+            r9 = _sp9.run([py9, os.path.join(root9, "tests", "gen_cross_vectors.py"), "--check"],
+                          capture_output=True, text=True, timeout=60)
+            check("T51.1", "验签契约", "契约向量确定性一致 + Python 签发侧自验全过",
+                  r9.returncode == 0, ((r9.stdout or "") + (r9.stderr or ""))[-160:].strip())
+
+            def _contract_walk(v, bad, f, path=""):
+                # 契约叶值类型：str/None/bool/64 位内整数；浮点与超范围整数禁用（docs/10）
+                if isinstance(v, bool):
+                    return
+                if isinstance(v, int):
+                    if not (-(2 ** 63) <= v < 2 ** 64):
+                        bad.append(f"{f}{path}: 超范围整数")
+                    return
+                if isinstance(v, float):
+                    bad.append(f"{f}{path}: 浮点（契约禁用）")
+                    return
+                if isinstance(v, (str, type(None))):
+                    return
+                if isinstance(v, list):
+                    for i, x in enumerate(v):
+                        _contract_walk(x, bad, f, f"{path}[{i}]")
+                elif isinstance(v, dict):
+                    for k, x in v.items():
+                        _contract_walk(x, bad, f, f"{path}.{k}")
+                else:
+                    bad.append(f"{f}{path}: 未知类型")
+
+            man = {}
+            try:
+                with open(os.path.join(vecdir, "manifest.json"), encoding="utf-8") as f9:
+                    man = _json9.load(f9)
+            except Exception:
+                man = {}
+            bad9 = []
+            n_ok9 = n_mm9 = 0
+            mm_float9 = False
+            for c9 in man.get("cases", []):
+                f9n = c9.get("file") or ""
+                exp9 = c9.get("expect") or ""
+                if exp9 == "ok":
+                    n_ok9 += 1
+                elif exp9 == "mismatch":
+                    n_mm9 += 1
+                else:
+                    bad9.append(f"{f9n}: expect 非法 {exp9}")
+                fp9 = os.path.join(vecdir, f9n)
+                if not os.path.isfile(fp9):
+                    bad9.append(f"{f9n}: 文件缺失")
+                    continue
+                with open(fp9, encoding="utf-8") as fh9:
+                    payload9 = _json9.load(fh9).get("payload")
+                if exp9 == "ok" and f9n != "float_common.json":
+                    _contract_walk(payload9, bad9, f9n)
+                if exp9 == "mismatch":
+                    def _has_float(v):
+                        if isinstance(v, bool):
+                            return False
+                        if isinstance(v, float):
+                            return True
+                        if isinstance(v, (list, tuple)):
+                            return any(_has_float(x) for x in v)
+                        if isinstance(v, dict):
+                            return any(_has_float(x) for x in v.values())
+                        return False
+                    mm_float9 = mm_float9 or _has_float(payload9)
+            check("T51.2", "验签契约", "契约 lint：ok 用例无浮点/超范围整数（float_common 白名单）",
+                  bool(man.get("cases")) and not bad9, "; ".join(bad9[:3]) or "clean")
+
+            # T51.3 manifest 完整：ok/mismatch 齐全且至少 1 个 mismatch 浮点断点实证
+            check("T51.3", "验签契约", "manifest 完整（ok/mismatch 齐全+浮点断点实证在列）",
+                  n_ok9 >= 1 and n_mm9 >= 1 and mm_float9,
+                  f"ok={n_ok9} mismatch={n_mm9} float_break={mm_float9}")
+        except Exception as _e:
+            check("S51", "异常隔离", "第 51 段未捕获异常（后续段继续）", False,
+                     f"{type(_e).__name__}: {_e}")
     except Exception as _e:
         import traceback
         traceback.print_exc()

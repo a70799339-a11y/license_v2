@@ -1,0 +1,19 @@
+{
+  "algorithm": "ed25519",
+  "payload": {
+    "active": true,
+    "code": "LIC-2026-TEST01",
+    "expire_at": "2027-11-30",
+    "features": [
+      "ai",
+      "report"
+    ],
+    "grace_hours": 72,
+    "hotel_name": "契约测试店",
+    "issued_at": "2026-11-30",
+    "max_devices": 10,
+    "plan": "基础版"
+  },
+  "public_key": "f5a0915c03991f2c94fa8d223b77fa76c75541bd1272fe75f4112cd5733c9bf7",
+  "signature": "48e9d3f6ca555316c1a77d98b8f8254341dd477fb2644959a1bdbd1de42df9284a44812065c69fdf94b65dd432979c18ce4a78b9bf1bcccd77413cf4c9df8b06"
+}

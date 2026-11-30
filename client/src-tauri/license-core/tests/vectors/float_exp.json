@@ -1,0 +1,9 @@
+{
+  "algorithm": "ed25519",
+  "payload": {
+    "a": 1e-05,
+    "b": 1e-07
+  },
+  "public_key": "f5a0915c03991f2c94fa8d223b77fa76c75541bd1272fe75f4112cd5733c9bf7",
+  "signature": "3a31902b92de3a43d4dfd284b41ad616604fca80e2b6fa0feb24b97c095f3eb050ea9a348804214410798c65d33b2c298f20c07a0455245cb960c661accc4b0e"
+}

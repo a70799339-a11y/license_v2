@@ -74,6 +74,70 @@ pub fn verify_license(payload: &Value, signature_hex: &str, public_key_hex: &str
     vk.verify(&canonical_json(payload), &sig).is_ok()
 }
 
+/// T9 跨语言验签契约用例自检（cross_verify 示例与集成测试共用，禁复制粘贴）。
+/// 读取 `<dir>/manifest.json`，逐例比对预期：expect=ok 必须验签通过、
+/// expect=mismatch 必须验签失败（跨语言规范化断点的实证向量）。
+/// 全部符合预期返回 Ok(用例数)；否则 Err(逐例明细)。
+pub fn check_contract_vectors(dir: &str) -> Result<usize, String> {
+    let manifest_raw = std::fs::read_to_string(format!("{dir}/manifest.json"))
+        .map_err(|e| format!("读取 manifest 失败: {e}"))?;
+    let manifest: Value =
+        serde_json::from_str(&manifest_raw).map_err(|e| format!("manifest 解析失败: {e}"))?;
+    let cases = manifest
+        .get("cases")
+        .and_then(|c| c.as_array())
+        .ok_or_else(|| "manifest 缺 cases".to_string())?;
+    let mut passed = 0usize;
+    let mut errors: Vec<String> = Vec::new();
+    for (i, case) in cases.iter().enumerate() {
+        let file = case.get("file").and_then(|x| x.as_str()).unwrap_or("");
+        let expect = case.get("expect").and_then(|x| x.as_str()).unwrap_or("");
+        let desc = case.get("desc").and_then(|x| x.as_str()).unwrap_or("");
+        let raw = match std::fs::read_to_string(format!("{dir}/{file}")) {
+            Ok(r) => r,
+            Err(e) => {
+                errors.push(format!("[{i}] {file}: 读取失败 {e}"));
+                continue;
+            }
+        };
+        let v: Value = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(e) => {
+                errors.push(format!("[{i}] {file}: 解析失败 {e}"));
+                continue;
+            }
+        };
+        let Some(payload) = v.get("payload") else {
+            errors.push(format!("[{i}] {file}: 缺 payload"));
+            continue;
+        };
+        let sig = v.get("signature").and_then(|x| x.as_str()).unwrap_or("");
+        let pubk = v.get("public_key").and_then(|x| x.as_str()).unwrap_or("");
+        let ok = verify_license(payload, sig, pubk);
+        let expected_ok = match expect {
+            "ok" => true,
+            "mismatch" => false,
+            _ => {
+                errors.push(format!("[{i}] {file}: 未知 expect「{expect}」"));
+                continue;
+            }
+        };
+        if ok == expected_ok {
+            passed += 1;
+        } else {
+            errors.push(format!(
+                "[{i}] {file}: 预期 {expect}，实际验签 {}（{desc}）",
+                if ok { "ok" } else { "失败" }
+            ));
+        }
+    }
+    if errors.is_empty() {
+        Ok(passed)
+    } else {
+        Err(errors.join("\n"))
+    }
+}
+
 /// 由设备指纹派生本地存储密钥
 fn derive_key(fingerprint: &str) -> [u8; 32] {
     let mut hasher = Sha256::new();

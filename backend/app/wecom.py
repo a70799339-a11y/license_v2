@@ -655,6 +655,15 @@ ACTION_CLAIMS = ("已拉黑", "将拉黑", "拉黑成功", "已封禁", "已停�
 ACTION_FOOTER = "\n\n⚠️ 说明：拉黑/停用/删除等变更操作我未执行、也不会代为执行。可回复『停用 HT-XXXX』（二次确认）或到后台「客户管理」页操作。"
 
 
+def _action_footer(text: str, reply: str) -> str:
+    """变更操作防谎称公共尾巴（N7 禁复制粘贴）：变更类问法一律附「未执行」说明+操作指引。
+    _llm_answer 的全部出口（无模型早退/LLM 出错/掩码篡改兜底/清单兜底/正常输出）都必须过这里——
+    早退路径曾漏挂（无模型时问拉黑既不谎称也不明示未执行），修复面完整性同型坑。"""
+    if any(k in text for k in ACTION_WORDS):
+        return reply + ACTION_FOOTER
+    return reply
+
+
 def _analysis_stats(db: Session, binding, gt=None) -> str:
     """系统预计算聚合指标（分析类问题的事实基座）——
     小模型不擅长自己统计，由系统算好全量指标喂给它解读，消除『分析时数据缺失』。
@@ -748,9 +757,9 @@ def _llm_answer(db: Session, text: str, sender: str, binding, on_slow=None) -> s
             user_id=sender, scene="企微问答", user_input=text,
             prompt=f"（未配置模型，数据直出）\n{data or ''}\n用户问题：{text}",
         )
-        return direct() if data else (
+        return _action_footer(text, direct() if data else (
             "AI 模型未接入。可回复『帮助』看指令列表；管理员在后台配置本地/云端模型后此处自动生效。"
-        )
+        ))
 
     # 单店提问：禁止把【统计基座】全局数字（酒店总数/套餐分布/设备占用等）冒充该店数据
     single_mode = bool(data and "【单店档案】" in data)
@@ -792,15 +801,15 @@ def _llm_answer(db: Session, text: str, sender: str, binding, on_slow=None) -> s
         backend=fast_fn,
     )
     if r["status"] == "error":
-        return direct() if data else (
+        return _action_footer(text, direct() if data else (
             "AI 问答暂不可用，请稍后再试或回复『帮助』看指令列表。"
-        )
+        ))
     out = (r["output"] or "").strip()[:2400]
 
     # 脱敏完整性（v1.1.2）：数据中的授权号掩码（如 LIC-****03）必须逐字保留；
     # 模型转抄时抹掉/改写掩码即视为篡改，静默切换数据直出
     if data and out and data.count("****") > out.count("****"):
-        return direct()
+        return _action_footer(text, direct())
 
     # 完整性校验：清单类问法或单店告警全量（strict）时生效
     # 双重判据（v1.1）：①编码出现次数 ②期望编码逐一精确命中（防模型抄错编码漏检）；
@@ -814,7 +823,7 @@ def _llm_answer(db: Session, text: str, sender: str, binding, on_slow=None) -> s
         act_codes = set(_re.findall(pat, out))
         matched = len(exp_codes & act_codes)
         if exp_occ > 0 and (act_occ < min(exp_occ, guard_n) or matched < min(len(exp_codes), guard_n)):
-            return direct()  # AI 漏项/抄错编码 → 静默切换完整数据（兜底路径细节见审计日志）
+            return _action_footer(text, direct())  # AI 漏项/抄错编码 → 静默切换完整数据（兜底路径细节见审计日志）
 
     reply = out or (direct() if data else "（模型无输出）")
 
@@ -824,8 +833,7 @@ def _llm_answer(db: Session, text: str, sender: str, binding, on_slow=None) -> s
             reply = direct() if data else (
                 "该操作我无法代为执行。可回复『停用 HT-XXXX』（二次确认）或到后台「客户管理」页操作。"
             )
-        reply += ACTION_FOOTER
-    return reply
+    return _action_footer(text, reply)
 
 
 def _norm_code(raw: str) -> str:

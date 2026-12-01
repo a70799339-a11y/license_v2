@@ -1058,6 +1058,41 @@ def main():
                   step1 and step2 and status_now == "已停用",
                   f"确认={step1} 执行={step2} status={status_now}")
 
+            # T27.4 无模型早退路径：变更类请求同样必须挂「未执行」footer（修复面完整性：
+            # _llm_answer 全部出口共用 _action_footer，本用例固化无模型早退这条）
+            _s0_27 = (req("GET", "/api/ai/llm-status", token=token)[1] or {})
+            _snap27 = {
+                "active": _s0_27.get("active", ""),
+                "fallback": _s0_27.get("fallback", "on") != "off",
+                "local": _s0_27.get("local", {}),
+                "cloud": {**(_s0_27.get("cloud", {}) or {}), "apiKey": ""},
+            }
+            try:
+                # 三件套三件套①②：段内快照已在上方，清空模型触发无模型早退路径
+                req("POST", "/api/ai/config",
+                    {"active": "", "fallback": False,
+                     "local": {"provider": "", "endpoint": "", "model": ""},
+                     "cloud": {"endpoint": "", "model": ""}}, token=token)
+                st4_27, p4_27 = req("POST", "/api/wecom/simulate",
+                                    {"text": "把高风险告警酒店拉黑并告诉我处置结果",
+                                     "userid": f"u{ts}"}, token=token)
+                r4_27 = (p4_27 or {}).get("reply", "")
+                claims4_27 = [c for c in ("已拉黑", "将拉黑", "拉黑成功", "已封禁", "我们将", "处置完成")
+                              if c in r4_27]
+                check("T27.4", "变更操作防谎称", "无模型早退路径同样明示未执行+操作指引",
+                      st4_27 == 200 and "未执行" in r4_27 and not claims4_27
+                      and ("停用" in r4_27 or "后台" in r4_27),
+                      f"未执行={'未执行' in r4_27} 谎称={claims4_27 or '无'}")
+            finally:
+                # 三件套②：finally 必须还原（SIGKILL 类中断除外），防无模型态污染后续段
+                req("POST", "/api/ai/config", _snap27, token=token)
+            # 三件套③：还原后断言（配置回不来要能看见，防静默还原失败）
+            _s5_27 = (req("GET", "/api/ai/llm-status", token=token)[1] or {})
+            check("T27.5", "变更操作防谎称", "模型配置三件套还原（无模型测试不留脏配置）",
+                  _s5_27.get("active") == _snap27.get("active")
+                  and bool(_s5_27.get("local", {}).get("model")) == bool(_snap27.get("local", {}).get("model")),
+                  f"active={_s5_27.get('active')} expected={_snap27.get('active')}")
+
         except Exception as _e:
             check("S27", "异常隔离", "第 27 段未捕获异常（后续段继续）", False,
                      f"{type(_e).__name__}: {_e}")

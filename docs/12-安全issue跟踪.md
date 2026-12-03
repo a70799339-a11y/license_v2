@@ -110,3 +110,15 @@
 | T9（P2-2） | I2 跨语言验签契约：tests/gen_cross_vectors.py（TEST 密钥，与生产 canonical_payload 同源）固化 6 例契约向量（baseline/unicode 中文键+emoji/null_empty/float_common/float_exp 断点/int_big 断点）；license-core check_contract_vectors()（cross_verify --vectors 运维批跑 + cargo test 共用）；docs/10「payload 字段类型契约」章节（允许 字符串/64 位内整数/布尔/空值，**禁止浮点与超大整数**，附两端序列化不一致实证表） | ✅ 2026-11-30 | 两端全过：Python 签发侧 --check（确定性+自验）+ Rust 验签侧 cargo test cross_vectors（ok 必过/mismatch 必拒）；T51 三条固化（确定性/契约 lint/manifest 完整性）；双口径 250/250 |
 | T10（P2-3） | I6 安全响应头（TLS 改选配不再等证书）：X-Frame-Options DENY / X-Content-Type-Options nosniff / 管理端基础 CSP（script-src 'self'+frame-ancestors 'none'+object-src 'none'，样式内联+图片 data:/blob: 兼容 Element Plus 与回单预览）走**应用层中间件**（nginx/直连/CI 三拓扑一致）；HSTS 只进 443 TLS 选配段 deploy/nginx-tls.conf（RFC 6797 纯 http 下发会被 UA 忽略，故 80 段不加）——证书到位后按文件顶部三步启用 443+HSTS，未启用系统照走 http | ✅ 2026-11-30 | curl -I 双口径头到位（nginx :80 + 直连 :8000）；UI 45/45（CSP 生效下 U10.5 零 JS 报错，功能不受影响）；T52 三条固化（XFO+nosniff / CSP 指令 / HSTS 契约：http 不发+TLS 段在位） |
 | 追修（T9 遗留待议，已批准） | 无模型路径变更类请求漏挂「未执行」footer：盘 `_llm_answer` 全部出口发现 **4/5 个 return 漏挂**（无模型早退/LLM 出错/掩码篡改兜底/清单兜底），仅正常出口带——修点不修面同型；抽公共 `_action_footer`（N7）全出口统一过，指令路径（真执行）不挂防反向谎称 | ✅ 2026-12-02 | T27.4（无模型早退：拉黑请求必须含「未执行」+操作指引、无谎称词）+ T27.5（三件套还原后断言）；冒烟+全量回归 |
+
+## 代码评审（2026-12-03，业务逻辑主线）
+
+详见 `docs/13-代码评审-2026-12-03.md`。结论：激活/心跳/验签/告警/推送/权限/客户端状态机主链路符合业务规则；发现：
+
+- **P0-1** 集团旧续期入口未下线（`POST /api/groups/{id}/renew` 免费直续 + 硬编码 2027-12-31 + 只写 Hotel 不写 License；前端 GroupsView 仍调用）——docs/12 S3「已修」只修了客户端自助轨
+- **P0-2** 企微直续只写 Hotel.expire_at 不同步 License.expire_at → 客户端心跳（以 License 为准）仍显示旧到期日
+- **P1-3** 线上 systemd 单元缺 `--proxy-headers`（仓库有，部署漂移）→ nginx 后 IP 全 127.0.0.1，登录 IP 限流退化
+- **P1-4** Hotel.status 无自动流转（即将到期/已过期 仅 seed 赋值）→ 看板状态失真
+- **P2×4** 状态函数 fail-open / 多授权不归档 / 版本 tag+后端版本串 / update_available 比较
+
+修复待确认后执行（建议顺序 P0-2 抽公共续期函数 → P0-1 前端改道+旧端点下线 → P1-3 部署 → P1-4）。

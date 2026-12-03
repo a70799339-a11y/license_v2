@@ -8,7 +8,7 @@ import platform
 import threading
 import time
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import jwt
@@ -166,6 +166,55 @@ def find_active_license(db: Session, hotel: Hotel) -> Optional[License]:
     )
 
 
+def sync_license_expire(db: Session, hotel: Hotel, new_expire: str) -> None:
+    """续期双写：Hotel.expire_at 已由调用方设置，本函数同步活跃授权 License.expire_at。
+    客户端心跳/签发以 License.expire_at 为准（heartbeat 返回 lic.expire_at、license_status 用 lic.expire_at）——
+    只写 Hotel 会让客户端看到旧到期日（P0-2 缺口根因）。batch-renew 等设具体日期的入口共用。"""
+    lic = find_active_license(db, hotel)
+    if lic is not None and lic.status != "已吊销":
+        lic.expire_at = new_expire
+
+
+def apply_renewal(db: Session, hotel: Hotel, months: int, plan: str = "") -> str:
+    """续期顺延公共函数（N7：企微直续/订单确认共用，禁止各处手写双写）。
+    自 max(今天, 原到期日) 顺延 months 月（30 天/月，与订单确认同口径）；Hotel+License 双写+状态修正。
+    返回新到期日。"""
+    from datetime import timedelta as _td
+
+    today = datetime.now(timezone.utc).date()
+    try:
+        old = datetime.strptime(hotel.expire_at or "", "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        old = today
+    base = old if old > today else today
+    new_expire = (base + _td(days=30 * months)).strftime("%Y-%m-%d")
+    hotel.expire_at = new_expire
+    if hotel.status in ("即将到期", "已过期"):
+        hotel.status = "正常"
+    sync_license_expire(db, hotel, new_expire)
+    if plan:
+        lic = find_active_license(db, hotel)
+        if lic is not None and lic.status != "已吊销":
+            lic.plan = plan
+    return new_expire
+
+
+def derived_hotel_status(hotel: Hotel) -> str:
+    """派生酒店展示状态（P1-4）：已停用保留存储值；正常/即将到期/已过期 由 expire_at 实时派生。
+    存储态 h.status 仅 seed/手动停用时写入，运行时无自动流转——派生避免看板失真。"""
+    if hotel.status == "已停用":
+        return "已停用"
+    try:
+        days = (datetime.strptime(hotel.expire_at, "%Y-%m-%d").date() - datetime.now(timezone.utc).date()).days
+    except Exception:
+        return "正常"
+    if days < 0:
+        return "已过期"
+    if days <= 30:
+        return "即将到期"
+    return "正常"
+
+
 def license_status(hotel: Hotel, lic: Optional[License]) -> str:
     """valid / expiring / revoked / expired / disabled"""
     if hotel.status == "已停用":
@@ -177,7 +226,7 @@ def license_status(hotel: Hotel, lic: Optional[License]) -> str:
     try:
         days = (datetime.strptime(lic.expire_at, "%Y-%m-%d") - datetime.utcnow()).days
     except Exception:
-        return "valid"
+        return "expired"  # P2-1：解析异常 fail-closed（脏数据不当有效）
     if days < 0:
         return "expired"
     if days <= 30:
@@ -598,7 +647,14 @@ def heartbeat(
         db.commit()
 
     version = latest_version_info(db)
-    update_available = req.clientVersion != version["latest"]
+    # P2-4：仅当客户端版本低于 latest 才提示更新（回滚期/同版本不误报）
+    def _vparse(s: str):
+        try:
+            return tuple(int(x) for x in (s or "").split(".") if x.isdigit())
+        except Exception:
+            return (0,)
+
+    update_available = _vparse(req.clientVersion or "") < _vparse(version["latest"])
     now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
 
     # ---------- 集团总端心跳 ----------
@@ -830,7 +886,7 @@ def group_profile(
         "summary": {
             "memberCount": len(members),
             "deviceCount": sum(m.devices or 0 for m in members),
-            "expiringSoon": sum(1 for m in members if m.status in ("即将到期", "已过期")),
+            "expiringSoon": sum(1 for m in members if derived_hotel_status(m) in ("即将到期", "已过期")),
             "alertCount": sum(1 for a in alerts if a.status != "已处置"),
         },
         "members": [

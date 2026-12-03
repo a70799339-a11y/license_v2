@@ -122,3 +122,17 @@
 - **P2×4** 状态函数 fail-open / 多授权不归档 / 版本 tag+后端版本串 / update_available 比较
 
 修复待确认后执行（建议顺序 P0-2 抽公共续期函数 → P0-1 前端改道+旧端点下线 → P1-3 部署 → P1-4）。
+
+### 修复执行（2026-12-03，评审同日）
+
+| 项 | 修复 | 状态 |
+|---|---|---|
+| P0-2 | 抽 `apply_renewal`/`sync_license_expire`（client_api.py）双写 Hotel+License；企微直续+订单确认+batch-renew 共用 | ✅ T53.2 |
+| P0-1 | `POST /api/groups/{id}/renew` 重写为创建续期订单（不再免费直改期）；前端 GroupsView 按钮改「创建续期订单」 | ✅ T53.1 |
+| P1-3 | 重装线上 systemd 单元（含 `--proxy-headers`）+ daemon-reload | ✅ systemctl cat 核验 |
+| P1-4 | `derived_hotel_status` 派生状态；list_hotels_page/stats/集团 expiringSoon 全改派生 | ✅ T53.3 + stats 不再恒 0 |
+| P2-1 | `license_status` fail-closed（expired） | ✅ |
+| P2-2 | `create_license` 归档同店旧生效授权 | ✅ T53.4 |
+| P2-3 | 后端 FastAPI version 1.1.0→1.2.6 | ✅ |
+| P2-4 | `update_available` 语义比较 | ✅ T53.5 |
+| 待产品决策 | `/api/hotels/batch-renew` free-renew 语义（已补 License 双写，订单化与否待定） | ⏸ |

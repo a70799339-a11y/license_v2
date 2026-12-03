@@ -965,15 +965,10 @@ def process_command(db: Session, text: str, sender: str = "unknown", on_slow=Non
                 return f"确认执行？回复：确认续期 {hotel.code}（续期一年，自当前到期日顺延）"
             return f"确认执行？回复：确认续期 {hotel.code}（将创建续期订单，运营确认到账后生效）"
         if binding.role in ("admin", "operator"):
-            try:
-                cur = datetime.strptime(hotel.expire_at or "", "%Y-%m-%d")
-            except ValueError:
-                cur = datetime.utcnow()
-            base = cur if cur > datetime.utcnow() else datetime.utcnow()
-            new_expire = (base + timedelta(days=365)).strftime("%Y-%m-%d")
-            hotel.expire_at = new_expire
-            if hotel.status in ("即将到期", "已过期"):
-                hotel.status = "正常"
+            # P0-2：双写 Hotel+License（客户端心跳以 License 为准）——抽公共 apply_renewal
+            from .client_api import apply_renewal
+
+            new_expire = apply_renewal(db, hotel, 12)
             _audit(db, operator, "企微续期", hotel.name, f"续期一年至 {new_expire}")
             db.commit()
             return f"✅ {hotel.name} 已续期至 {new_expire}"

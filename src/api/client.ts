@@ -239,7 +239,7 @@ export const api = {
   assignHotels: (hotelIds: string[], groupId: string) =>
     request<{ ok: boolean }>('/groups/assign', { method: 'POST', body: JSON.stringify({ hotelIds, groupId }) }),
   groupRenew: (id: string) =>
-    request<{ ok: boolean; renewed: number }>(`/groups/${id}/renew`, { method: 'POST' }),
+    request<{ ok: boolean; order_no: string; amount: number; renewed: number }>(`/groups/${id}/renew`, { method: 'POST' }),
 
   // wecom（企业微信机器人）
   wecomConfig: () =>

@@ -3120,6 +3120,85 @@ def main():
         except Exception as _e:
             check("S52", "异常隔离", "第 52 段未捕获异常（后续段继续）", False,
                      f"{type(_e).__name__}: {_e}")
+        try:
+            print("【53. 评审修复验证（P0/P1/P2）】")
+            ts53 = int(time.time())
+            # 自足造数：测试酒店 + 12 月授权 + 激活 + 企微 operator 绑定
+            h53_name = f"评审修复店{ts53}"
+            h53_code = f"HT-XR{ts53 % 100000}"
+            st, p = req("POST", "/api/hotels", {"name": h53_name, "code": h53_code, "plan": "基础版"}, token=token)
+            h53_id = (p or {}).get("id")
+            if not h53_id:
+                st, hs = req("GET", "/api/hotels", token=token)
+                h53_id = next((h.get("id") for h in (hs or []) if h.get("code") == h53_code), None)
+            st, p = req("POST", "/api/licenses", {"hotelId": h53_id, "plan": "基础版", "type": "新签", "months": 12}, token=token)
+            lic53_code = (p or {}).get("code")
+            fp53 = f"{ts53:08x}" + "r" * 56
+            st, p = req("POST", "/api/client/activate",
+                        {"licenseCode": lic53_code, "deviceName": "评审机", "clientVersion": "1.2.6"},
+                        headers={"X-Device-Fingerprint": fp53})
+            ctok53 = (p or {}).get("token")
+            expire_before = (p or {}).get("license", {}).get("expire_at", "")
+            req("POST", "/api/wecom/bindings", {"userid": f"u{ts53}", "name": "评审员", "role": "operator"}, token=token)
+
+            # T53.1 P0-1：集团续期创建订单（renewed=0，到期日不变）
+            st, p = req("POST", "/api/groups", {"name": f"评审集团{ts53}", "plan": "基础版", "expireAt": "2027-12-31"}, token=token)
+            g53_id = (p or {}).get("id")
+            req("POST", "/api/groups/assign", {"groupId": g53_id, "hotelIds": [h53_id]}, token=token)
+            st_hb, hb_before = req("GET", f"/api/hotels/{h53_id}/detail", token=token)
+            st, p = req("POST", f"/api/groups/{g53_id}/renew", token=token)
+            st_ha, ha_after = req("GET", f"/api/hotels/{h53_id}/detail", token=token)
+            order_no53 = (p or {}).get("order_no", "")
+            check("T53.1", "评审修复", "P0-1 集团续期创建订单（不再直改到期日）",
+                  st == 200 and (p or {}).get("renewed") == 0 and bool(order_no53)
+                  and (hb_before or {}).get("hotel", {}).get("expireAt") == (ha_after or {}).get("hotel", {}).get("expireAt"),
+                  f"order={order_no53} renewed={(p or {}).get('renewed')} expire不变={ (hb_before or {}).get('hotel', {}).get('expireAt') == (ha_after or {}).get('hotel', {}).get('expireAt') }")
+
+            # T53.2 P0-2：企微直续双写——续期后心跳 expire_at 已更新（License 同步）
+            req("POST", "/api/wecom/simulate", {"text": f"续期 {h53_code}", "userid": f"u{ts53}"}, token=token)
+            st, p = req("POST", "/api/wecom/simulate", {"text": f"确认续期 {h53_code}", "userid": f"u{ts53}"}, token=token)
+            st, hb = req("POST", "/api/client/heartbeat", {"clientVersion": "1.2.6"},
+                         token=ctok53, headers={"X-Device-Fingerprint": fp53})
+            expire_after = (hb or {}).get("expire_at", "")
+            check("T53.2", "评审修复", "P0-2 企微直续双写（心跳 expire_at 已更新）",
+                  st == 200 and expire_after > expire_before,
+                  f"before={expire_before} after={expire_after}")
+
+            # T53.3 P1-4：派生状态——SQL 回拨到期日到过去，列表显示「已过期」（无需手动改 status）
+            old_exp53 = expire_after
+            sql_exec(f"UPDATE hotels SET expire_at='2020-01-01' WHERE id='{h53_id}'")
+            sql_exec(f"UPDATE licenses SET expire_at='2020-01-01' WHERE hotel_id='{h53_id}' AND status='生效中'")
+            st, p = req("GET", f"/api/hotels/page?page=1&page_size=200&keyword={h53_code}", token=token)
+            items53 = (p or {}).get("items") if isinstance(p, dict) else (p or [])
+            disp_status = next((h.get("status") for h in (items53 or []) if h.get("code") == h53_code), "")
+            check("T53.3", "评审修复", "P1-4 派生状态（过期店显示已过期，不靠存储态）",
+                  disp_status == "已过期",
+                  f"status={disp_status}")
+
+            # T53.4 P2-2：发新授权归档同店旧生效授权（一店一授权）
+            st, p = req("POST", "/api/licenses", {"hotelId": h53_id, "plan": "基础版", "type": "新签", "months": 12}, token=token)
+            st, lics = req("GET", f"/api/hotels/{h53_id}/detail", token=token)
+            hotel_lics = (lics or {}).get("licenses", [])
+            active_count = sum(1 for l in hotel_lics if l.get("status") == "生效中")
+            check("T53.4", "评审修复", "P2-2 新授权归档旧生效授权（一店一授权）",
+                  st == 200 and active_count == 1,
+                  f"生效中={active_count}")
+
+            # T53.5 P2-4：客户端版本高于 latest 不提示更新（语义比较）
+            st, hb = req("POST", "/api/client/heartbeat", {"clientVersion": "99.0.0"},
+                         token=ctok53, headers={"X-Device-Fingerprint": fp53})
+            check("T53.5", "评审修复", "P2-4 update_available 语义比较（高版本不误报）",
+                  st == 200 and (hb or {}).get("update_available") is False,
+                  f"update_available={(hb or {}).get('update_available')}")
+
+            # 清扫：删测试订单/集团/绑定，停用测试店（套件 finally 按「评审」关键词再扫一遍）
+            sql_exec(f"DELETE FROM renew_orders WHERE order_no='{order_no53}'")
+            sql_exec(f"DELETE FROM wecom_bindings WHERE userid='u{ts53}'")
+            sql_exec(f"DELETE FROM groups WHERE id='{g53_id}'")
+            req("PATCH", f"/api/hotels/{h53_id}", {"status": "已停用"}, token=token)
+        except Exception as _e:
+            check("S53", "异常隔离", "第 53 段未捕获异常（后续段继续）", False,
+                     f"{type(_e).__name__}: {_e}")
     except Exception as _e:
         import traceback
         traceback.print_exc()
@@ -3154,7 +3233,7 @@ def main():
                 swept = 0
                 for h in (hs or []):
                     name = h.get("name") or ""
-                    if any(k in name for k in ("测试店", "测试酒", "复现", "核对", "清点", "防撞", "调试", "调一店", "调二店", "撞测", "冒烟", "拉黑", "竞态", "NOPE", "复审")) and h.get("status") != "已停用":
+                    if any(k in name for k in ("测试店", "测试酒", "复现", "核对", "清点", "防撞", "调试", "调一店", "调二店", "撞测", "冒烟", "拉黑", "竞态", "NOPE", "复审", "评审修复")) and h.get("status") != "已停用":
                         req("PATCH", f"/api/hotels/{h.get('id')}", {"status": "已停用"}, token=token)
                         swept += 1
                 print(f"[cleanup] 测试店清扫：停用 {swept} 家")

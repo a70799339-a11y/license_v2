@@ -4,8 +4,9 @@
 import os
 import threading
 import time
+import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -81,7 +82,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="酒店AI管理 License 授权管理系统", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="酒店AI管理 License 授权管理系统", version="1.2.6", lifespan=lifespan)
 
 # S8：CORS 白名单化——CORS_ORIGINS 环境变量（逗号分隔）；默认 * 时不带凭证（* + credentials 组合非法）
 _cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]
@@ -351,7 +352,10 @@ def list_hotels_page(
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    """分页 + 筛选（P2 规模化：支撑 1000+ 家，前端配虚拟滚动）"""
+    """分页 + 筛选（P2 规模化：支撑 1000+ 家，前端配虚拟滚动）。
+    P1-4：状态筛选与输出均按 expire_at 派生（已停用保留存储值）——存储态无自动流转，派生避免看板失真。"""
+    from .client_api import derived_hotel_status
+
     q = db.query(Hotel)
     if keyword:
         like = f"%{keyword}%"
@@ -359,7 +363,20 @@ def list_hotels_page(
             (Hotel.name.like(like)) | (Hotel.code.like(like)) | (Hotel.group.like(like))
         )
     if status:
-        q = q.filter(Hotel.status == status)
+        # 派生态按 expire_at 过滤；已停用按存储值
+        _today53 = datetime.now(timezone.utc).date()
+        today_str = _today53.strftime("%Y-%m-%d")
+        soon_str = (_today53 + timedelta(days=30)).strftime("%Y-%m-%d")
+        if status == "已停用":
+            q = q.filter(Hotel.status == "已停用")
+        elif status == "已过期":
+            q = q.filter(Hotel.expire_at < today_str, Hotel.status != "已停用")
+        elif status == "即将到期":
+            q = q.filter(Hotel.expire_at >= today_str, Hotel.expire_at <= soon_str, Hotel.status != "已停用")
+        elif status == "正常":
+            q = q.filter(Hotel.expire_at > soon_str, Hotel.status != "已停用")
+        else:
+            q = q.filter(Hotel.status == status)
     if plan:
         q = q.filter(Hotel.plan == plan)
     total = q.count()
@@ -369,8 +386,13 @@ def list_hotels_page(
         .limit(min(page_size, 500))
         .all()
     )
+    out_items = []
+    for h in items:
+        d = HotelOut.from_orm_model(h).model_dump()
+        d["status"] = derived_hotel_status(h)  # P1-4：派生状态覆盖存储态
+        out_items.append(d)
     return {
-        "items": [HotelOut.from_orm_model(h).model_dump() for h in items],
+        "items": out_items,
         "total": total,
         "page": page,
         "pageSize": page_size,
@@ -424,10 +446,14 @@ def create_hotel(req: HotelCreate, db: Session = Depends(get_db), user: User = D
 @app.post("/api/hotels/batch-renew", response_model=list[HotelOut])
 def batch_renew(req: BatchRenewRequest, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "operator"))):
     hotels = db.query(Hotel).filter(Hotel.id.in_(req.ids)).all()
+    # P0-2：Hotel+License 双写（客户端心跳以 License 为准）；free-renew 语义保留（管理工具，T2.5 覆盖）
+    from .client_api import sync_license_expire
+
     for h in hotels:
         h.expire_at = req.expireAt
         h.status = "正常"
         h.auto_renew = True
+        sync_license_expire(db, h, req.expireAt)
     write_log(db, user, "批量续期", f"{len(hotels)} 家酒店", f"续期至 {req.expireAt}")
     db.commit()
     return [HotelOut.from_orm_model(h) for h in hotels]
@@ -531,6 +557,10 @@ def create_license(req: LicenseCreate, db: Session = Depends(get_db), user: User
         max_rooms=req.maxRooms or 0,
     )
     db.add(lic)
+    # P2-2：一店一授权——发新授权时同店旧「生效中」授权置「已过期」归档（防 dev 库 16 条同店生效的历史重演）
+    db.query(License).filter(
+        License.hotel_id == h.id, License.status == "生效中", License.id != lic.id
+    ).update({"status": "已过期"})
     h.expire_at = lic.expire_at
     h.status = "正常"
     write_log(db, user, "发放授权", h.name, f"签发{req.plan}授权 {lic.code}，有效期 {req.months} 个月")
@@ -790,6 +820,8 @@ class GroupAssignRequest(BaseModel):
 
 
 def _group_out(db: Session, g, with_key: bool = False) -> dict:
+    from .client_api import derived_hotel_status
+
     members = db.query(Hotel).filter(Hotel.group_id == g.id).all()
     out = {
         "id": g.id,
@@ -803,7 +835,7 @@ def _group_out(db: Session, g, with_key: bool = False) -> dict:
         "autoRenew": bool(g.auto_renew),
         "memberCount": len(members),
         "deviceCount": sum(m.devices or 0 for m in members),
-        "expiringSoon": sum(1 for m in members if m.status in ("即将到期", "已过期")),
+        "expiringSoon": sum(1 for m in members if derived_hotel_status(m) in ("即将到期", "已过期")),
     }
     # N1/N6：激活码是凭据，只给 admin/operator 明文（viewer 不可见）
     if with_key:
@@ -866,18 +898,41 @@ def assign_hotels(req: GroupAssignRequest, db: Session = Depends(get_db), user: 
 
 
 @app.post("/api/groups/{group_id}/renew")
+@app.post("/api/groups/{group_id}/renew")
 def group_renew(group_id: str, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "operator"))):
+    """集团批量续期 → 创建续期订单（S3/P0-1：不再免费直改到期日）。
+    旧实现硬编码续到 2027-12-31 且不写 License——已废弃。现走订单轨：创建待支付订单，
+    运营确认到账后 /api/renew-orders/{id}/confirm 生效（apply_renewal 双写）。"""
+    from .client_api import _close_stale_orders, _now_str, _plan_price
+
     g = db.query(Group).filter(Group.id == group_id).first()
     if g is None:
         raise HTTPException(status_code=404, detail="集团不存在")
-    members = db.query(Hotel).filter(Hotel.group_id == group_id).all()
-    for h in members:
-        h.expire_at = "2027-12-31"
-        if h.status in ("即将到期", "已过期"):
-            h.status = "正常"
-    write_log(db, user, "集团续期", g.name, f"{len(members)} 家门店续期至 2027-12-31")
+    members = db.query(Hotel).filter(Hotel.group_id == group_id, Hotel.status != "已停用").all()
+    if not members:
+        raise HTTPException(status_code=400, detail="没有可续期的门店")
+    _close_stale_orders(db)
+    amount = sum(_plan_price(db, m.plan, 12) for m in members)
+    if amount <= 0:
+        raise HTTPException(status_code=400, detail="订单金额无效（成员套餐未配置价格），请先配置套餐价格")
+    now53 = _now_str()
+    order = RenewOrder(
+        order_no=f"RO-{now53[:10].replace('-', '')}-{uuid.uuid4().hex[:6]}",
+        target_type="group",
+        target_id=g.id,
+        target_ids=",".join(m.id for m in members),
+        target_name=f"{g.name}（{len(members)} 家门店）",
+        plan="",
+        months=12,
+        amount=amount,
+        channel="transfer",
+        status="待支付",
+        created_at=now53,
+    )
+    db.add(order)
+    write_log(db, user, "集团续期下单", g.name, f"续期订单 {order.order_no}（{len(members)} 家门店 / ¥{amount:.2f}）待支付")
     db.commit()
-    return {"ok": True, "renewed": len(members)}
+    return {"ok": True, "order_no": order.order_no, "amount": amount, "renewed": 0}
 
 
 # ---------- 企业微信机器人 ----------
@@ -1523,6 +1578,7 @@ def ai_explain_alert(
 @app.get("/api/stats")
 def stats(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
     from .alerting import scan_stale_heartbeats
+    from .client_api import derived_hotel_status
 
     scan_stale_heartbeats(db)
     hotels = db.query(Hotel).all()
@@ -1541,10 +1597,13 @@ def stats(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
             expire_soon["d60"] += 1
         if days <= 90:
             expire_soon["d90"] += 1
+    # P1-4：派生状态计数（存储态无自动流转）
+    derived = [derived_hotel_status(h) for h in hotels]
     return {
         "total": len(hotels),
         "devices": sum(h.devices for h in hotels),
-        "expiring": sum(1 for h in hotels if h.status == "即将到期"),
+        "expiring": sum(1 for s in derived if s == "即将到期"),
+        "expired": sum(1 for s in derived if s == "已过期"),
         "alerts": db.query(Alert).filter(Alert.status != "已处置").count(),
         "expireSoon": expire_soon,
     }
@@ -1672,23 +1731,10 @@ def confirm_renew_order(
     today = _dt.utcnow().date()
     renewed = []
     for h in db.query(Hotel).filter(Hotel.id.in_(ids or [""])).all():
-        try:
-            old = _dt.strptime(h.expire_at, "%Y-%m-%d").date()
-        except (ValueError, TypeError):
-            old = today
-        base = old if old > today else today
-        new_expire = (base + _td(days=30 * o.months)).strftime("%Y-%m-%d")
-        h.expire_at = new_expire
-        if h.status in ("即将到期", "已过期"):
-            h.status = "正常"
-        # 同步本店生效中授权的到期日
-        from .client_api import find_active_license
+        # P0-2：双写走公共 apply_renewal（Hotel+License，客户端心跳以 License 为准）
+        from .client_api import apply_renewal
 
-        lic = find_active_license(db, h)
-        if lic is not None and lic.status != "已吊销":
-            lic.expire_at = new_expire
-            if o.plan:
-                lic.plan = o.plan
+        new_expire = apply_renewal(db, h, o.months, o.plan or "")
         renewed.append(f"{h.name}→{new_expire}")
 
     o.status = "已生效"

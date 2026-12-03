@@ -92,7 +92,7 @@ async function renewAll() {
   if (!detail.value) return
   try {
     const res = await api.groupRenew(detail.value.id)
-    ElMessage.success(`集团续期完成：${res.renewed} 家门店续期至 2027-12-31`)
+    ElMessage.success(`已创建续期订单 ${res.order_no}（¥${res.amount.toFixed(2)}），待支付，确认到账后生效`)
     await openDetail(detail.value)
     await load()
   } catch (e) {
@@ -184,7 +184,7 @@ onMounted(load)
           <el-button size="small" type="primary" @click="saveHook">保存</el-button>
         </div>
         <div class="btn-row">
-          <el-button v-if="auth.canWrite" type="primary" size="small" @click="renewAll">全部门店续期一年</el-button>
+          <el-button v-if="auth.canWrite" type="primary" size="small" @click="renewAll">创建续期订单</el-button>
           <el-button v-if="auth.canWrite" size="small" @click="openAssign">划入门店</el-button>
         </div>
         <el-table :data="members" border size="small">

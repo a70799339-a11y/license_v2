@@ -50,10 +50,8 @@ backend/app/renewal_risk.py	3e1987b5b0c24db6bf8ff02aa83865074598c348
 backend/app/renewal_risk.py	9eeba5646d56db024683952c3bd4b639c1ad9313
 backend/app/wecom.py	4e2043d2f6c81814273b7dd17908bce0e6d2b89d
 backend/app/wecom.py	663dd6c360b1fee3390e035cc9281f639eba9a7b
-backend/app/wecom.py	77f759c207b11714d711a219701f81848c6bcd99
 backend/app/wecom.py	81b2e0ea16f6e74836c8e2ab91a3ba6d6fc1fd05
 backend/app/wecom.py	96a0850199b6b30cb21c3c863a20644497c7f4cb
-backend/app/wecom.py	a8bc9e0b6fee7c0051251c4f3cda93e9c341c8ab
 backend/app/wecom.py	ad6eac0e648ec9f6f9c249d2e520c10310262ad8
 backend/app/wecom.py	add28757efd57604f252eb2bc40472ca9401e20f
 backend/app/wecom.py	bac7ede87008e895e17819b861bf11230631dc45

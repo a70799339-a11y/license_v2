@@ -133,6 +133,6 @@
 | P1-4 | `derived_hotel_status` 派生状态；list_hotels_page/stats/集团 expiringSoon 全改派生 | ✅ T53.3 + stats 不再恒 0 |
 | P2-1 | `license_status` fail-closed（expired） | ✅ |
 | P2-2 | `create_license` 归档同店旧生效授权 | ✅ T53.4 |
-| P2-3 | 后端 FastAPI version 1.1.0→1.2.6 | ✅ |
+| P2-3 | 后端 FastAPI version 1.1.0→1.2.6（v1.2.7 起随产品版本同步升 1.2.7） | ✅ |
 | P2-4 | `update_available` 语义比较 | ✅ T53.5 |
 | 待产品决策 | `/api/hotels/batch-renew` free-renew 语义（已补 License 双写，订单化与否待定） | ⏸ |

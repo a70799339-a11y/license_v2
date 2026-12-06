@@ -82,7 +82,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="酒店AI管理 License 授权管理系统", version="1.2.6", lifespan=lifespan)
+app = FastAPI(title="酒店AI管理 License 授权管理系统", version="1.2.7", lifespan=lifespan)
 
 # S8：CORS 白名单化——CORS_ORIGINS 环境变量（逗号分隔）；默认 * 时不带凭证（* + credentials 组合非法）
 _cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()]

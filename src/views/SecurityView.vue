@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, type AuditLog, type License, type LlmCallLog } from '../api/client'
 import { fmtBJ } from '../utils/time'
 
+const router = useRouter()
 const licenses = ref<License[]>([])
 const loading = ref(true)
 const graceHours = ref('72')
@@ -380,9 +382,9 @@ async function restoreLicense(row: License) {
         <p class="page-sub">License 签发、防破解与吊销管理</p>
       </div>
       <div style="display: flex; gap: 8px">
-        <el-button>签发策略</el-button>
+        <el-button disabled title="签发策略为内置规则（随机授权码 + Ed25519 签名），暂不支持在线调整">签发策略</el-button>
         <el-button @click="toggleLogs">审计日志</el-button>
-        <el-button type="danger">立即吊销</el-button>
+        <el-button type="danger" @click="router.push('/licenses')">立即吊销</el-button>
       </div>
     </div>
 

@@ -7,6 +7,8 @@ const fs = require('fs');
 const path = require('path');
 
 const BASE = process.argv[2] || 'http://localhost';
+// 原 6：线上口令由 ADMIN_PASSWORD 注入；未设置时沿用开发/CI 默认值
+const ADMIN_PW = process.env.ADMIN_PASSWORD || 'admin123';
 const SHOTS = path.join(__dirname, 'ui-shots');
 fs.mkdirSync(SHOTS, { recursive: true });
 
@@ -37,7 +39,7 @@ function check(cid, module, name, cond, actual = '') {
   const errVisible = await page.locator('.el-alert').first().isVisible().catch(() => false);
   check('U1.2', '登录页', '错误密码显示提示', errVisible);
 
-  await page.locator('input[type="password"]').fill('admin123');
+  await page.locator('input[type="password"]').fill(ADMIN_PW);
   await page.getByRole('button', { name: /登\s*录/ }).click();
   await page.waitForURL('**/dashboard', { timeout: 8000 }).catch(() => {});
   check('U1.3', '登录页', '登录成功跳转总览', page.url().includes('dashboard'), page.url().replace(BASE, ''));
@@ -377,7 +379,7 @@ function check(cid, module, name, cond, actual = '') {
     const cleanupToken = await page.evaluate(() => localStorage.getItem('license_token') || '');
     // 已退出登录 → 重新登录拿 token
     const loginRes = await page.request.post(`${BASE}/api/auth/login`, {
-      data: { username: 'admin', password: 'admin123' },
+      data: { username: 'admin', password: ADMIN_PW },
     });
     const loginJson = await loginRes.json().catch(() => ({}));
     const tok = loginJson.token || cleanupToken;

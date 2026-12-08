@@ -13,6 +13,10 @@ import urllib.request
 from datetime import datetime, timedelta
 
 BASE = os.environ.get("BASE_URL", "http://127.0.0.1:8000")
+# 原 6：默认口令治理后，线上口令由 ADMIN_PASSWORD 注入；未设置时沿用开发/CI 默认值
+ADMIN_PW = os.environ.get("ADMIN_PASSWORD", "admin123")
+OPS_PW = os.environ.get("OPS_PASSWORD", "ops123")
+VIEWER_PW = os.environ.get("VIEWER_PASSWORD", "viewer123")
 results: list[dict] = []
 
 
@@ -101,7 +105,7 @@ def main():
         # ---------------- 1. 认证模块 ----------------
         try:
             print("【1. 认证模块】")
-            st, p = req("POST", "/api/auth/login", {"username": "admin", "password": "admin123"})
+            st, p = req("POST", "/api/auth/login", {"username": "admin", "password": ADMIN_PW})
             token = (p or {}).get("token")
             check("T1.1", "认证", "管理员登录成功并签发 JWT", st == 200 and bool(token), f"HTTP {st}")
             # 快照企微/推送配置（T16~T17 会写 dry-run/假 webhook/假 chatid，结束必须还原）
@@ -372,11 +376,11 @@ def main():
         # ---------------- 11. P2 规模化（RBAC / 分页 / 告警聚合） ----------------
         try:
             print("【11. P2 规模化】")
-            st, p = req("POST", "/api/auth/login", {"username": "viewer", "password": "viewer123"})
+            st, p = req("POST", "/api/auth/login", {"username": "viewer", "password": VIEWER_PW})
             vtok = (p or {}).get("token")
             check("T11.1", "P2 规模化", "viewer 登录并返回角色", st == 200 and (p or {}).get("role") == "viewer")
 
-            st, p = req("POST", "/api/auth/login", {"username": "ops", "password": "ops123"})
+            st, p = req("POST", "/api/auth/login", {"username": "ops", "password": OPS_PW})
             otok = (p or {}).get("token")
             check("T11.2", "P2 规模化", "operator 登录并返回角色", st == 200 and (p or {}).get("role") == "operator")
 
@@ -2045,7 +2049,7 @@ def main():
             req("POST", "/api/settings", {"key": "activate_fail_limit", "value": "999"}, token=token)
 
             # S5：viewer 403 + admin 视角密钥打码
-            st7, pv = req("POST", "/api/auth/login", {"username": "viewer", "password": "viewer123"})
+            st7, pv = req("POST", "/api/auth/login", {"username": "viewer", "password": VIEWER_PW})
             vtok = (pv or {}).get("token")
             st8, _ = req("GET", "/api/settings", token=vtok)
             check("T40.6", "攻击者视角", "S5 viewer 无权读全量 settings（403）", st8 == 403, f"HTTP {st8}")
@@ -2194,7 +2198,7 @@ def main():
                   f"{out_a[:50]} | exp={exp_before}→{exp_admin}")
 
             # T41.8 N6：viewer 授权码打码
-            st, vlogin = req("POST", "/api/auth/login", {"username": "viewer", "password": "viewer123"})
+            st, vlogin = req("POST", "/api/auth/login", {"username": "viewer", "password": VIEWER_PW})
             vtok = (vlogin or {}).get("token", "")
             st, vl = req("GET", "/api/licenses", token=vtok)
             raw_v = _json.dumps(vl or [], ensure_ascii=False)
@@ -2399,13 +2403,13 @@ def main():
                   st == 200 and bool((cl0 or {}).get("ok")), f"HTTP {st}")
 
             # T43.3 L1：授信账号不受 IP 聚合上限误伤；未授信账号仍拦
-            st, _ = req("POST", "/api/auth/login", {"username": "admin", "password": "admin123"})  # 建立授信
+            st, _ = req("POST", "/api/auth/login", {"username": "admin", "password": ADMIN_PW})  # 建立授信
             req("POST", "/api/settings", {"key": "login_fail_ip_limit", "value": "4"}, token=token)
             spray = []
             for i in range(5):
                 s13, _ = req("POST", "/api/auth/login", {"username": f"l1spray{ts}{i}", "password": "bad"})
                 spray.append(s13)
-            st_trust, _ = req("POST", "/api/auth/login", {"username": "admin", "password": "admin123"})
+            st_trust, _ = req("POST", "/api/auth/login", {"username": "admin", "password": ADMIN_PW})
             st_un, _ = req("POST", "/api/auth/login", {"username": f"l1new{ts}", "password": "bad"})
             check("T43.3", "复审", "L1 IP 聚合上限触发且授信账号豁免（防共用出口误锁）",
                   spray[-1] == 429 and st_trust == 200 and st_un == 429,
@@ -2492,7 +2496,7 @@ def main():
                   st == 200 and bool(plans) and not mismatch, f"mismatch={mismatch}")
 
             # T44.2 G2：解除限流审计 + 权限/确认门
-            st_v, pv = req("POST", "/api/auth/login", {"username": "viewer", "password": "viewer123"})
+            st_v, pv = req("POST", "/api/auth/login", {"username": "viewer", "password": VIEWER_PW})
             vtok = (pv or {}).get("token", "")
             st_403, _ = req("POST", "/api/auth/rate-limit/clear", {"confirm": True}, token=vtok)
             st_400, _ = req("POST", "/api/auth/rate-limit/clear", {}, token=token)
@@ -2505,7 +2509,7 @@ def main():
 
             # T44.3 L1：授信账号单键上限仍生效（连错 3 次后 429）
             req("POST", "/api/settings", {"key": "login_fail_limit", "value": "3"}, token=token)
-            st_ad, _ = req("POST", "/api/auth/login", {"username": "admin", "password": "admin123"})  # 确保授信
+            st_ad, _ = req("POST", "/api/auth/login", {"username": "admin", "password": ADMIN_PW})  # 确保授信
             st_wrong = []
             for _ in range(4):
                 s18, _ = req("POST", "/api/auth/login", {"username": "admin", "password": f"wrong{ts}"})
@@ -2513,7 +2517,7 @@ def main():
             check("T44.3", "复审", "L1 授信账号单键爆破上限仍拦（连错→429）",
                   st_wrong == [401, 401, 401, 429], f"sts={st_wrong}")
             req("POST", "/api/auth/rate-limit/clear", {"username": "admin"}, token=token)
-            st_ad2, _ = req("POST", "/api/auth/login", {"username": "admin", "password": "admin123"})
+            st_ad2, _ = req("POST", "/api/auth/login", {"username": "admin", "password": ADMIN_PW})
             check("T44.3b", "复审", "L1 按用户名解除后 admin 恢复登录",
                   st_ad2 == 200, f"HTTP {st_ad2}")
 
@@ -2640,7 +2644,7 @@ def main():
             check("T45.4", "复审", "L3 settings 拒写 _ 前缀内部键（400）", st_int == 400, f"HTTP {st_int}")
 
             # T45.5 I3：登录用户名 strip 后进限流键与查询（带空格与正主同口径）
-            st_ws, pw = req("POST", "/api/auth/login", {"username": f" admin", "password": "admin123"})
+            st_ws, pw = req("POST", "/api/auth/login", {"username": f" admin", "password": ADMIN_PW})
             st_bad, _ = req("POST", "/api/auth/login", {"username": f" ghost{ts} ", "password": "bad"})
             check("T45.5", "复审", "I3 登录 strip 口径统一（带空格命中同一账号）",
                   st_ws == 200 and st_bad == 401, f"admin={st_ws} ghost={st_bad}")
@@ -3198,6 +3202,31 @@ def main():
             req("PATCH", f"/api/hotels/{h53_id}", {"status": "已停用"}, token=token)
         except Exception as _e:
             check("S53", "异常隔离", "第 53 段未捕获异常（后续段继续）", False,
+                     f"{type(_e).__name__}: {_e}")
+
+        # ---------------- 54. 口令治理（原 6：改密接口约束） ----------------
+        try:
+            print("【54. 口令治理】")
+            # T54.1 短口令被拒（校验先于写入，不产生副作用）
+            st54, p54 = req("POST", "/api/users/viewer/password", {"password": "short"}, token=token)
+            check("T54.1", "口令治理", "改密口令长度校验（<8 位拒绝）",
+                  st54 == 400, f"HTTP {st54} detail={(p54 or {}).get('detail')}")
+
+            # T54.2 非 admin 无权改密（viewer 403）
+            st_v54, pv54 = req("POST", "/api/auth/login",
+                               {"username": "viewer", "password": VIEWER_PW})
+            vt54 = (pv54 or {}).get("token", "")
+            st54b, _ = req("POST", "/api/users/admin/password", {"password": "ViewerHack123"},
+                           token=vt54)
+            check("T54.2", "口令治理", "非 admin 改密被拒（RBAC）",
+                  st_v54 == 200 and st54b == 403, f"login={st_v54} reset={st54b}")
+
+            # T54.3 不存在的用户 404（不泄露是否存在之外的细节）
+            st54c, _ = req("POST", "/api/users/no-such-user-54/password", {"password": "ValidPass123"}, token=token)
+            check("T54.3", "口令治理", "改密目标不存在返回 404",
+                  st54c == 404, f"HTTP {st54c}")
+        except Exception as _e:
+            check("S54", "异常隔离", "第 54 段未捕获异常（后续段继续）", False,
                      f"{type(_e).__name__}: {_e}")
     except Exception as _e:
         import traceback

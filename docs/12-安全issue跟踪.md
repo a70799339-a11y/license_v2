@@ -136,3 +136,14 @@
 | P2-3 | 后端 FastAPI version 1.1.0→1.2.6（v1.2.7 起随产品版本同步升 1.2.7） | ✅ |
 | P2-4 | `update_available` 语义比较 | ✅ T53.5 |
 | 待产品决策 | `/api/hotels/batch-renew` free-renew 语义（已补 License 双写，订单化与否待定） | ⏸ |
+
+## 第五轮审核（产品逻辑）处置记录（2026-12-08）
+
+| 项 | 处置 | 状态 |
+|---|---|---|
+| 原 6 默认弱口令 | 新增 `POST /api/users/{username}/password`（仅 admin，长度≥8，审计不记明文）；三账号口令已轮换为强口令并写入 `/opt/license/env.file`（600，供全新部署）；`ensure_users` 保留启动告警；测试改为读 `ADMIN_PASSWORD`（默认 admin123，CI/新库零影响） | ✅ 2026-12-08 |
+| Q1 重复路由装饰器 | 删除 `group_renew` 上重复的 `@app.post` 一行 | ✅ |
+| Q2 安全页死按钮 | 「签发策略」改禁用+说明（内置规则）；「立即吊销」改为跳转「授权管理」页（真实吊销入口），消除误操作认知 | ✅ |
+| Q3 utcnow 新旧并存 | 不处理：已有 CI 门禁冻结存量+禁止新增，无实际混用报错点 | ⏸ 挂账 |
+| 原 7 默认 HTTP | 不处理：TLS 已按决策做选配（deploy/nginx-tls.conf 三步启用），交付时启用 | ⏸ 部署动作 |
+| N8 / N9 剩余 / N13 | 不处理：已挂账，CSP 已缓解 N9/N13 | ⏸ 挂账 |

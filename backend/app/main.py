@@ -805,6 +805,32 @@ def create_user(req: UserCreate, db: Session = Depends(get_db), user: User = Dep
     return {"ok": True}
 
 
+class PasswordUpdate(BaseModel):
+    password: str
+
+
+@app.post("/api/users/{username}/password")
+def update_user_password(
+    username: str,
+    req: PasswordUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles("admin")),
+):
+    """管理员重置指定用户口令（原 6：默认弱口令治理的配套能力）。
+    审计只记「谁重置了谁」，绝不记录明文口令。"""
+    if len(req.password or "") < 8:
+        raise HTTPException(status_code=400, detail="口令长度至少 8 位")
+    target = db.query(User).filter(User.username == username).first()
+    if target is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    from .auth import hash_password
+
+    target.password_hash = hash_password(req.password)
+    write_log(db, user, "修改用户口令", username, "管理员重置口令（口令不回显、不记录）")
+    db.commit()
+    return {"ok": True}
+
+
 # ---------- 集团管理（总/子关系） ----------
 class GroupCreate(BaseModel):
     name: str
@@ -897,7 +923,6 @@ def assign_hotels(req: GroupAssignRequest, db: Session = Depends(get_db), user: 
     return {"ok": True}
 
 
-@app.post("/api/groups/{group_id}/renew")
 @app.post("/api/groups/{group_id}/renew")
 def group_renew(group_id: str, db: Session = Depends(get_db), user: User = Depends(require_roles("admin", "operator"))):
     """集团批量续期 → 创建续期订单（S3/P0-1：不再免费直改到期日）。
